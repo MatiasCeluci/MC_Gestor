@@ -25,7 +25,7 @@ import subprocess
 import tempfile
 
 APP_DIR = Path.home() / ".mc_gestor"
-APP_VERSION = "1.1.0"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
+APP_VERSION = "1.2.0"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
 REPO_ACTUALIZACIONES = "MatiasCeluci/MC_Gestor"
 
 # ── Ruta Nether: geometría de la guía ──────────────────────────────────────
@@ -283,6 +283,16 @@ class DB:
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA foreign_keys = ON")
         self.con.executescript(SCHEMA)
+        cols = [r["name"] for r in self.q("PRAGMA table_info(coordenadas)")]
+        if "orden" not in cols:
+            self.con.execute("ALTER TABLE coordenadas ADD COLUMN orden INTEGER DEFAULT 0")
+            self.con.execute("UPDATE coordenadas SET orden = id")
+        self.con.execute(
+            "CREATE TRIGGER IF NOT EXISTS coord_orden AFTER INSERT ON coordenadas "
+            "WHEN NEW.orden = 0 BEGIN UPDATE coordenadas SET orden = "
+            "(SELECT COALESCE(MAX(orden),0)+1 FROM coordenadas WHERE mundo_id = NEW.mundo_id) "
+            "WHERE id = NEW.id; END")
+        self.con.commit()
         if not self.q("SELECT 1 FROM mundos"):
             self.ex("INSERT INTO mundos(nombre) VALUES ('Mi mundo')")
 
@@ -347,10 +357,10 @@ class DB:
             mapa = {}
             for c in m.get("coordenadas", []):
                 mapa[c.get("id")] = self.ex(
-                    "INSERT INTO coordenadas(mundo_id,nombre,x,y,z,dimension,categoria,notas)"
-                    " VALUES (?,?,?,?,?,?,?,?)",
+                    "INSERT INTO coordenadas(mundo_id,nombre,x,y,z,dimension,categoria,notas,orden)"
+                    " VALUES (?,?,?,?,?,?,?,?,?)",
                     (mid, c["nombre"], c["x"], c["y"], c["z"], c.get("dimension", "Overworld"),
-                     c.get("categoria", "Otro"), c.get("notas", "")))
+                     c.get("categoria", "Otro"), c.get("notas", ""), c.get("orden", 0)))
             for p in m.get("proyectos", []):
                 pid = self.ex(
                     "INSERT INTO proyectos(mundo_id,nombre,estado,prioridad,descripcion,coord_id)"
@@ -614,7 +624,7 @@ class App(tk.Tk):
         self.tema = self.db.ajuste("tema", "oscuro")
         self.mundo_id = self.mundo = self.proyecto_id = None
         self.mundos = []
-        self.orden_coords = ("nombre", False)
+        self.orden_coords = ("orden", False)
         self.filtro_dim = "Todas"
         self._combos = []
         self._toast_id = None
@@ -1007,6 +1017,9 @@ class App(tk.Tk):
             b = self.btn(chips, d, lambda d=d: self.set_filtro_dim(d), "Chip.TButton")
             b.pack(side="left", padx=(0, 4))
             self.chips[d] = b
+        self.btn(barra, "▲", lambda: self.mover_coord(-1), "Chip.TButton").pack(side="right", padx=(4, 0))
+        self.btn(barra, "▼", lambda: self.mover_coord(1), "Chip.TButton").pack(side="right", padx=(4, 0))
+        self.btn(barra, "Mi orden", self.orden_manual, "Chip.TButton").pack(side="right", padx=(8, 0))
         self.cb_fcat = self.combo(barra, ["Todas las categorías"], 20)
         self.cb_fcat.set("Todas las categorías")
         self.cb_fcat.pack(side="right")
@@ -1023,6 +1036,11 @@ class App(tk.Tk):
             self.tv_coords.heading(clave, command=lambda c=clave: self.ordenar_coords(c))
         self.tv_coords.bind("<<TreeviewSelect>>", lambda e: self.detalle_coord())
         self.tv_coords.bind("<Double-1>", lambda e: self.editar_coord())
+        self.tv_coords.bind("<ButtonPress-1>", self._drag_inicio, add="+")
+        self.tv_coords.bind("<B1-Motion>", self._drag_mover, add="+")
+        self.tv_coords.bind("<ButtonRelease-1>", self._drag_fin, add="+")
+        self.tv_coords.bind("<Alt-Up>", lambda e: self.mover_coord(-1))
+        self.tv_coords.bind("<Alt-Down>", lambda e: self.mover_coord(1))
         self.tv_coords.bind("<Delete>", lambda e: self.eliminar_coord())
         self.vacio_coords = ttk.Label(lista, style="Card.Muted.TLabel", justify="center")
 
@@ -1094,6 +1112,64 @@ class App(tk.Tk):
                  ("categoria", "Categoría", "combo_libre", cats)],
                 ("notas", "Notas", "multiline", None)]
 
+    def orden_manual(self):
+        self.orden_coords = ("orden", False)
+        self.refrescar_coords()
+
+    def _en_orden_manual(self):
+        return self.orden_coords[0] == "orden"
+
+    def _guardar_orden_visible(self, ids_visibles):
+        """Coloca los lugares visibles en el orden dado, sin mover los que están ocultos por filtros."""
+        todos = [r["id"] for r in self.db.q(
+            "SELECT id FROM coordenadas WHERE mundo_id=? ORDER BY orden, id", (self.mundo_id,))]
+        vis = {int(i) for i in ids_visibles}
+        nuevo_visible = iter(int(i) for i in ids_visibles)
+        resultado = [next(nuevo_visible) if i in vis else i for i in todos]
+        for pos, cid in enumerate(resultado, 1):
+            self.db.ex("UPDATE coordenadas SET orden=? WHERE id=?", (pos, cid))
+
+    def mover_coord(self, delta):
+        if not self._en_orden_manual():
+            self.toast("Tocá «Mi orden» para mover los lugares")
+            return
+        sel = self.tv_coords.selection()
+        if not sel:
+            return
+        ids = list(self.tv_coords.get_children())
+        i = ids.index(sel[0])
+        j = i + delta
+        if not 0 <= j < len(ids):
+            return
+        ids[i], ids[j] = ids[j], ids[i]
+        self._guardar_orden_visible(ids)
+        self.refrescar_coords()
+        self.tv_coords.selection_set(sel[0])
+        self.tv_coords.see(sel[0])
+
+    def _drag_inicio(self, e):
+        tv = self.tv_coords
+        self._drag = None
+        if not self._en_orden_manual() or tv.identify_region(e.x, e.y) not in ("tree", "cell"):
+            return
+        self._drag = tv.identify_row(e.y) or None
+
+    def _drag_mover(self, e):
+        if not getattr(self, "_drag", None):
+            return
+        tv = self.tv_coords
+        destino = tv.identify_row(e.y)
+        if destino and destino != self._drag:
+            tv.move(self._drag, "", tv.index(destino))
+
+    def _drag_fin(self, e):
+        if not getattr(self, "_drag", None):
+            return
+        self._drag = None
+        ids = list(self.tv_coords.get_children())
+        self._guardar_orden_visible(ids)
+        self.refrescar_coords()
+
     def ordenar_coords(self, col):
         actual, desc = self.orden_coords
         self.orden_coords = (col, not desc if col == actual else False)
@@ -1102,7 +1178,8 @@ class App(tk.Tk):
     def refrescar_coords(self):
         if self.mundo_id is None:
             return
-        todas = self.db.q("SELECT * FROM coordenadas WHERE mundo_id=?", (self.mundo_id,))
+        todas = self.db.q("SELECT * FROM coordenadas WHERE mundo_id=? ORDER BY orden, id",
+                          (self.mundo_id,))
         cats = sorted({f["categoria"] for f in todas if f["categoria"]})
         self.cb_fcat["values"] = ["Todas las categorías"] + cats
         if self.cb_fcat.get() not in self.cb_fcat["values"]:
@@ -1115,7 +1192,9 @@ class App(tk.Tk):
                  and (cat == "Todas las categorías" or f["categoria"] == cat)
                  and (not texto or texto in f"{f['nombre']} {f['notas']} {f['categoria']}".lower())]
         col, desc = self.orden_coords
-        if col in ("x", "y", "z"):
+        if col == "orden":
+            pass  # ya viene ordenado por la posición manual
+        elif col in ("x", "y", "z"):
             filas.sort(key=lambda f: f[col], reverse=desc)
         else:
             filas.sort(key=lambda f: str(f[col]).lower(), reverse=desc)
@@ -1137,6 +1216,8 @@ class App(tk.Tk):
         self.sub_coords.config(
             text=f"{len(filas)} de {n} lugares" if len(filas) != n
             else f"{n} lugar{'es' if n != 1 else ''} guardado{'s' if n != 1 else ''}")
+        if self._en_orden_manual() and filas:
+            self.sub_coords.config(text=self.sub_coords.cget("text") + "  ·  arrastrá las filas o usá ▲ ▼ para ordenar")
         if filas:
             self.vacio_coords.place_forget()
         else:

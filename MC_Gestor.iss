@@ -4,7 +4,7 @@
 
 #define MiApp "MC Gestor"
 #ifndef MiVersion
-#define MiVersion "1.1.0"
+#define MiVersion "1.2.0"
 #endif
 #define MiExe "MC Gestor.exe"
 
