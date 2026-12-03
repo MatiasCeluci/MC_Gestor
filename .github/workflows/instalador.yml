@@ -1,0 +1,49 @@
+# Genera MC_Gestor_Setup.exe en Windows (GitHub) y lo publica como Release.
+# Para publicar una versión: subí un tag, por ejemplo v1.2.0 (y subí APP_VERSION en mc_gestor.py a 1.2.0).
+# Sin tag (Actions → Run workflow) solo genera el instalador como artefacto, sin Release.
+name: Instalador MC Gestor
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Empaquetar la app en un .exe
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          python -m PyInstaller --noconfirm --onefile --windowed --name "MC Gestor" `
+            --icon icono.ico --add-data "icono.ico;." mc_gestor.py
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Crear el instalador
+        shell: pwsh
+        run: |
+          $v = "1.1.0"
+          if ($env:GITHUB_REF_NAME -like 'v*') { $v = $env:GITHUB_REF_NAME.Substring(1) }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMiVersion=$v" MC_Gestor.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MC_Gestor_Setup
+          path: salida/MC_Gestor_Setup.exe
+
+      - name: Publicar Release (solo con tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: salida/MC_Gestor_Setup.exe
