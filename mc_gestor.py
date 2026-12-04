@@ -10,6 +10,7 @@ import json
 import math
 import re
 import sqlite3
+import os
 import sys
 import tkinter as tk
 from pathlib import Path
@@ -25,7 +26,7 @@ import subprocess
 import tempfile
 
 APP_DIR = Path.home() / ".mc_gestor"
-APP_VERSION = "1.2.4"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
+APP_VERSION = "1.2.5"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
 REPO_ACTUALIZACIONES = "MatiasCeluci/MC_Gestor"
 
 # ── Ruta Nether: geometría de la guía ──────────────────────────────────────
@@ -1746,8 +1747,12 @@ class App(tk.Tk):
         self.l_unidad.pack(side="left", padx=(6, 0))
         self.l_add = self.btn(fila, "Añadir", self.agregar_linea, "Primary.TButton")
         self.l_add.pack(side="left", padx=(6, 0))
-        self.l_vista = ttk.Label(alta, style="Card.Muted.TLabel", wraplength=640, justify="left")
-        self.l_vista.pack(anchor="w", pady=(10, 0))
+        previa = ttk.Frame(alta, style="Card.TFrame")
+        previa.pack(fill="x", pady=(10, 0))
+        self.l_foto = tk.Label(previa, bg=self.c["surface"], bd=0, width=32, height=32)
+        self.l_foto.pack(side="left", padx=(0, 10))
+        self.l_vista = ttk.Label(previa, style="Card.Muted.TLabel", wraplength=600, justify="left")
+        self.l_vista.pack(side="left", anchor="w")
         self.l_mat.bind("<KeyRelease>", self._teclear_material)
         self.l_mat.bind("<<ComboboxSelected>>", lambda e: self._vista_previa())
         self.l_mat.bind("<Return>", lambda e: self.l_cant.focus_set())
@@ -1865,10 +1870,15 @@ class App(tk.Tk):
             return None
         return self.iconos.obtener(clave, catalogo.rutas_textura(clave))
 
+    @staticmethod
+    def _bloque_de(it):
+        """Bloque del catálogo para un renglón: por su id o, si es viejo/libre, por su nombre."""
+        return (catalogo.entrada(it["clave"]) if it["clave"] else None) or catalogo.resolver(it["texto"])
+
     def _fila_item(self, it):
         c = self.c
         hecha = bool(it["hecha"])
-        ent = catalogo.entrada(it["clave"]) if it["clave"] else None
+        ent = self._bloque_de(it)
         fila = ttk.Frame(self.filas, style="Card.TFrame", padding=(16, 9))
         fila.pack(fill="x")
 
@@ -1881,10 +1891,13 @@ class App(tk.Tk):
         caja = tk.Frame(fila, width=44, height=44, bg=c["surface"])
         caja.pack(side="right", padx=(10, 0))
         caja.pack_propagate(False)
-        img = self._imagen_item(it["clave"])
+        img = self._imagen_item(it["clave"]) or self._imagen_item(ent[0] if ent else "")
         if img is not None:
             tk.Label(caja, image=img, bg=c["surface"], bd=0).place(relx=0.5, rely=0.5,
                                                                    anchor="center")
+        else:  # renglón viejo con un nombre que no es ningún bloque
+            tk.Label(caja, text="?", bg=c["surface"], fg=c["muted"],
+                     font=self.F(14, "bold")).place(relx=0.5, rely=0.5, anchor="center")
         quitar = tk.Label(fila, text="✕", bg=c["surface"], fg=c["muted"], font=self.F(10),
                           cursor="hand2")
         quitar.pack(side="right", padx=(12, 0))
@@ -1920,14 +1933,15 @@ class App(tk.Tk):
     def _vista_previa(self):
         texto = self.l_mat.get().strip()
         partes = []
+        ent = catalogo.resolver(texto) if texto else None
         if texto:
-            ent = catalogo.resolver(texto)
             if ent:
-                partes.append(f"{ent[1]}  ·  {ent[2]}")
+                partes.append(ent[1] if ent[1] == ent[2] else f"{ent[1]}  ·  {ent[2]}")
             else:
-                cands = catalogo.buscar(texto, 1)
-                partes.append(f"¿Quisiste decir {cands[0][1]} ({cands[0][2]})?" if cands
-                              else "Material libre (no está en el catálogo)")
+                partes.append("No encuentro ese bloque: probá con otro nombre")
+        foto = self._imagen_item(ent[0]) if ent else None
+        self.l_foto.configure(image=foto or "", bg=self.c["surface"])
+        self.l_foto.image = foto
         try:
             n = math.floor(float(self.l_cant.get().replace(",", ".") or "0"))
             total = n * self.UNIDADES.get(self.l_unidad.get(), 1)
@@ -1957,13 +1971,15 @@ class App(tk.Tk):
                                  parent=self)
             return
         ent = catalogo.resolver(texto)
-        nombre, clave = (ent[1], ent[0]) if ent else (texto, "")
-        if clave:
-            existente = self.db.uno("SELECT id FROM lista_items WHERE lista_id=? AND clave=?",
-                                    (self.lista_id, clave))
-        else:
-            existente = self.db.uno("SELECT id FROM lista_items WHERE lista_id=? AND clave=''"
-                                    " AND texto=? COLLATE NOCASE", (self.lista_id, nombre))
+        if not ent:
+            messagebox.showerror("Bloque no encontrado",
+                                 f"No encontré «{texto}» entre los bloques.\n"
+                                 "Probá con otro nombre (en español o en inglés).", parent=self)
+            self.l_mat.focus_set()
+            return
+        nombre, clave = ent[1], ent[0]
+        existente = self.db.uno("SELECT id FROM lista_items WHERE lista_id=? AND clave=?",
+                                (self.lista_id, clave))
         if existente:
             self.db.ex("UPDATE lista_items SET necesario = necesario + ? WHERE id=?",
                        (total, existente["id"]))
@@ -1995,7 +2011,11 @@ class App(tk.Tk):
         if f.resultado:
             r = f.resultado
             ent = catalogo.resolver(r["item"])
-            nombre, clave = (ent[1], ent[0]) if ent else (r["item"], "")
+            if not ent:
+                messagebox.showerror("Bloque no encontrado",
+                                     f"No encontré «{r['item']}» entre los bloques.", parent=self)
+                return
+            nombre, clave = ent[1], ent[0]
             self.db.ex("UPDATE lista_items SET texto=?, clave=?, necesario=? WHERE id=?",
                        (nombre, clave, r["necesario"], lid))
             self.refrescar_listas()
@@ -2237,8 +2257,22 @@ class App(tk.Tk):
             f"Start-Process -FilePath {ps(instalador)} -ArgumentList "
             f"'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',{args_inst} -Wait"
         )
+        # Si el instalador (y la app que vuelve a abrir) heredan las variables _PYI*/_MEIPASS2 de
+        # esta app, el .exe nuevo busca python312.dll en la carpeta temporal de la vieja, que ya
+        # no existe: ese es el cartel «Failed to load Python DLL». Se lanza con entorno limpio.
+        temp = getattr(sys, "_MEIPASS", None)
+        env = {}
+        for k, v in os.environ.items():
+            if k.upper().startswith(("_PYI", "_MEIPASS")):
+                continue
+            if temp and temp in v:  # p. ej. PATH, TCL_LIBRARY: quitar solo los tramos viejos
+                v = os.pathsep.join(x for x in v.split(os.pathsep) if temp not in x)
+                if not v:
+                    continue
+            env[k] = v
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
         subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                          "-Command", script], creationflags=0x08000000)  # sin ventana
+                          "-Command", script], creationflags=0x08000000, env=env)  # sin ventana
 
     def _descargar_actualizacion(self, url):
         destino = Path(tempfile.gettempdir()) / "MC_Gestor_Setup.exe"
