@@ -25,7 +25,7 @@ import subprocess
 import tempfile
 
 APP_DIR = Path.home() / ".mc_gestor"
-APP_VERSION = "1.2.2"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
+APP_VERSION = "1.2.4"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
 REPO_ACTUALIZACIONES = "MatiasCeluci/MC_Gestor"
 
 # ── Ruta Nether: geometría de la guía ──────────────────────────────────────
@@ -471,10 +471,19 @@ class Iconos:
         self._resultados = queue.Queue()
         threading.Thread(target=self._trabajador, daemon=True).start()
 
+    INCLUIDOS = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "iconos"
+
     def obtener(self, clave, rutas):
         """Devuelve la imagen si ya está lista; si no, la pide y devuelve None."""
         if clave in self.listos:
             return self.listos[clave]
+        propio = self.INCLUIDOS / f"{clave}.png"   # imagen del Excel, ya en 32x32
+        if clave not in self.fallidos and propio.exists():
+            try:
+                self.listos[clave] = tk.PhotoImage(file=str(propio))
+                return self.listos[clave]
+            except tk.TclError:
+                pass
         if clave not in self.fallidos and clave not in self.pendientes:
             self.pendientes.add(clave)
             self._pedidos.put((clave, rutas))
@@ -890,6 +899,8 @@ class App(tk.Tk):
         marca.pack(anchor="w", padx=6, pady=(0, 30))
         ttk.Label(marca, text="MC", style="Side.Brand.TLabel").pack(side="left")
         ttk.Label(marca, text=" Gestor", style="Side.BrandText.TLabel").pack(side="left")
+        ttk.Label(marca, text=f"  v{APP_VERSION}", style="Side.Muted.TLabel").pack(
+            side="left", anchor="s", pady=(0, 3))
 
         ttk.Label(s, text="MUNDO", style="Side.Sec.TLabel").pack(anchor="w", padx=6, pady=(0, 7))
         self.cb_mundo = self.combo(s, [], 20)
@@ -2212,6 +2223,23 @@ class App(tk.Tk):
                                "y se vuelve a abrir sola."):
             self._descargar_actualizacion(url)
 
+    @staticmethod
+    def _instalar_y_reiniciar(instalador, log):
+        """Espera a que se cierren todas las ventanas de MC Gestor y recién después instala.
+        Así el instalador nunca reemplaza archivos que todavía están en uso."""
+        def ps(texto):  # cadena literal para PowerShell (comillas simples)
+            return "'" + str(texto).replace("'", "''") + "'"
+        args_inst = ps('/LOG="' + str(log) + '"')
+        script = (
+            "$n = 0; "
+            "while ((Get-Process -Name 'MC Gestor' -ErrorAction SilentlyContinue) -and $n -lt 300) "
+            "{ Start-Sleep -Milliseconds 200; $n++ }; "
+            f"Start-Process -FilePath {ps(instalador)} -ArgumentList "
+            f"'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',{args_inst} -Wait"
+        )
+        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                          "-Command", script], creationflags=0x08000000)  # sin ventana
+
     def _descargar_actualizacion(self, url):
         destino = Path(tempfile.gettempdir()) / "MC_Gestor_Setup.exe"
         self.toast("Descargando actualización…")
@@ -2236,12 +2264,7 @@ class App(tk.Tk):
                 messagebox.showerror("Actualizaciones", f"No se pudo descargar.\n\n{err}", parent=self)
                 return
             # Espera 3 s a que cierre esta app, y después instala en silencio y vuelve a abrir.
-            # Se lanza como texto (shell=True): así cmd.exe recibe las comillas tal cual.
-            # /LOG deja un registro en %USERPROFILE%\.mc_gestor\actualizacion.log por si algo falla.
-            log = APP_DIR / "actualizacion.log"
-            cmd = (f'ping -n 3 127.0.0.1 >nul & "{destino}" /VERYSILENT /SUPPRESSMSGBOXES '
-                   f'/NORESTART /LOG="{log}"')
-            subprocess.Popen(cmd, shell=True, creationflags=0x08000000)  # sin ventana
+            self._instalar_y_reiniciar(destino, APP_DIR / "actualizacion.log")
             self.destroy()
         esperar()
 

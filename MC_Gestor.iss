@@ -4,7 +4,7 @@
 
 #define MiApp "MC Gestor"
 #ifndef MiVersion
-#define MiVersion "1.2.2"
+#define MiVersion "1.2.4"
 #endif
 #define MiExe "MC Gestor.exe"
 
@@ -34,7 +34,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "escritorio"; Description: "Crear un acceso directo en el escritorio"; GroupDescription: "Accesos directos:"
 
 [Files]
-Source: "dist\{#MiExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\MC Gestor\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "icono.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
