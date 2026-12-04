@@ -26,7 +26,7 @@ import subprocess
 import tempfile
 
 APP_DIR = Path.home() / ".mc_gestor"
-APP_VERSION = "1.2.5"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
+APP_VERSION = "1.2.6"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
 REPO_ACTUALIZACIONES = "MatiasCeluci/MC_Gestor"
 
 # ── Ruta Nether: geometría de la guía ──────────────────────────────────────
@@ -1749,7 +1749,10 @@ class App(tk.Tk):
         self.l_add.pack(side="left", padx=(6, 0))
         previa = ttk.Frame(alta, style="Card.TFrame")
         previa.pack(fill="x", pady=(10, 0))
-        self.l_foto = tk.Label(previa, bg=self.c["surface"], bd=0, width=32, height=32)
+        # Imagen vacía de 32x32: sin imagen, Tk mediría width/height en líneas de texto
+        # y el recuadro taparía toda la lista.
+        self._foto_vacia = tk.PhotoImage(width=32, height=32)
+        self.l_foto = tk.Label(previa, image=self._foto_vacia, bg=self.c["surface"], bd=0)
         self.l_foto.pack(side="left", padx=(0, 10))
         self.l_vista = ttk.Label(previa, style="Card.Muted.TLabel", wraplength=600, justify="left")
         self.l_vista.pack(side="left", anchor="w")
@@ -1940,7 +1943,7 @@ class App(tk.Tk):
             else:
                 partes.append("No encuentro ese bloque: probá con otro nombre")
         foto = self._imagen_item(ent[0]) if ent else None
-        self.l_foto.configure(image=foto or "", bg=self.c["surface"])
+        self.l_foto.configure(image=foto or self._foto_vacia, bg=self.c["surface"])
         self.l_foto.image = foto
         try:
             n = math.floor(float(self.l_cant.get().replace(",", ".") or "0"))
