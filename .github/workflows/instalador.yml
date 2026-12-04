@@ -1,5 +1,5 @@
 # Genera MC_Gestor_Setup.exe en Windows (GitHub) y lo publica como Release.
-# Para publicar una versión: subí un tag, por ejemplo v1.2.1 (y subí APP_VERSION en mc_gestor.py a 1.2.1).
+# Para publicar una versión: subí un tag, por ejemplo v1.2.2 (y subí APP_VERSION en mc_gestor.py a 1.2.2).
 # Sin tag (Actions → Run workflow) solo genera el instalador como artefacto, sin Release.
 name: Instalador MC Gestor
 
@@ -33,7 +33,7 @@ jobs:
       - name: Crear el instalador
         shell: pwsh
         run: |
-          $v = "1.2.1"
+          $v = "1.2.2"
           if ($env:GITHUB_REF_NAME -like 'v*') { $v = $env:GITHUB_REF_NAME.Substring(1) }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMiVersion=$v" MC_Gestor.iss
 

@@ -25,7 +25,7 @@ import subprocess
 import tempfile
 
 APP_DIR = Path.home() / ".mc_gestor"
-APP_VERSION = "1.2.1"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
+APP_VERSION = "1.2.2"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
 REPO_ACTUALIZACIONES = "MatiasCeluci/MC_Gestor"
 
 # ── Ruta Nether: geometría de la guía ──────────────────────────────────────
