@@ -25,7 +25,7 @@ import subprocess
 import tempfile
 
 APP_DIR = Path.home() / ".mc_gestor"
-APP_VERSION = "1.2.0"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
+APP_VERSION = "1.2.1"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
 REPO_ACTUALIZACIONES = "MatiasCeluci/MC_Gestor"
 
 # ── Ruta Nether: geometría de la guía ──────────────────────────────────────
@@ -2236,8 +2236,12 @@ class App(tk.Tk):
                 messagebox.showerror("Actualizaciones", f"No se pudo descargar.\n\n{err}", parent=self)
                 return
             # Espera 3 s a que cierre esta app, y después instala en silencio y vuelve a abrir.
-            cmd = (f'ping -n 3 127.0.0.1 >nul & "{destino}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART')
-            subprocess.Popen(["cmd", "/c", cmd], creationflags=0x08000000)  # sin ventana
+            # Se lanza como texto (shell=True): así cmd.exe recibe las comillas tal cual.
+            # /LOG deja un registro en %USERPROFILE%\.mc_gestor\actualizacion.log por si algo falla.
+            log = APP_DIR / "actualizacion.log"
+            cmd = (f'ping -n 3 127.0.0.1 >nul & "{destino}" /VERYSILENT /SUPPRESSMSGBOXES '
+                   f'/NORESTART /LOG="{log}"')
+            subprocess.Popen(cmd, shell=True, creationflags=0x08000000)  # sin ventana
             self.destroy()
         esperar()
 
