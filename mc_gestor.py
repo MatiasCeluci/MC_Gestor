@@ -18,6 +18,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
 import catalogo
+import datapack
 import queue
 import threading
 import urllib.request
@@ -26,7 +27,7 @@ import subprocess
 import tempfile
 
 APP_DIR = Path.home() / ".mc_gestor"
-APP_VERSION = "1.2.6"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
+APP_VERSION = "1.2.7"                       # subir junto con el tag de la release (v1.1.0, v1.2.0...)
 REPO_ACTUALIZACIONES = "MatiasCeluci/MC_Gestor"
 
 # ── Ruta Nether: geometría de la guía ──────────────────────────────────────
@@ -1014,6 +1015,9 @@ class App(tk.Tk):
 
     def _pag_coords(self, p):
         self.sub_coords, acc = self.encabezado(p, "Coordenadas")
+        b_mc = self.btn(acc, "⛏  Enviar a Minecraft", self.enviar_a_minecraft, "Ghost.TButton")
+        b_mc.pack(side="left", padx=(0, 8))
+        b_mc.bind("<Button-3>", lambda e: self.enviar_a_minecraft(elegir=True))
         self.btn(acc, "Pegar F3+C", self.desde_f3c, "Ghost.TButton").pack(side="left", padx=(0, 8))
         self.btn(acc, "+  Nueva", self.nueva_coord, "Primary.TButton").pack(side="left")
 
@@ -1123,6 +1127,51 @@ class App(tk.Tk):
                 [("dimension", "Dimensión", "combo", DIMENSIONES),
                  ("categoria", "Categoría", "combo_libre", cats)],
                 ("notas", "Notas", "multiline", None)]
+
+    def enviar_a_minecraft(self, elegir=False):
+        """Genera el datapack /trigger coordenadas en la carpeta del mundo de Minecraft."""
+        if self.mundo_id is None:
+            return
+        clave = f"carpeta_mc_{self.mundo_id}"
+        carpeta = self.db.ajuste(clave)
+        if elegir or not carpeta or not datapack.es_mundo(carpeta):
+            saves = datapack.carpeta_saves()
+            messagebox.showinfo(
+                "Elegí tu mundo",
+                "Ahora elegí la carpeta de tu mundo de Minecraft (la que tiene adentro «level.dat»).\n\n"
+                f"Normalmente está en:\n{saves}\n\nLa app la recuerda para la próxima vez.",
+                parent=self)
+            carpeta = filedialog.askdirectory(
+                parent=self, title="Carpeta de tu mundo de Minecraft",
+                initialdir=str(saves) if saves.exists() else str(Path.home()))
+            if not carpeta:
+                return
+            if not datapack.es_mundo(carpeta):
+                messagebox.showerror(
+                    "No es un mundo",
+                    "Esa carpeta no tiene «level.dat», así que no es un mundo de Minecraft.\n"
+                    "Entrá a la carpeta «saves» y elegí la carpeta con el nombre de tu mundo.",
+                    parent=self)
+                return
+            self.db.set_ajuste(clave, carpeta)
+        lugares = [dict(r) for r in self.db.q(
+            "SELECT * FROM coordenadas WHERE mundo_id=? ORDER BY orden, id", (self.mundo_id,))]
+        mundo = self.db.uno("SELECT nombre FROM mundos WHERE id=?", (self.mundo_id,))
+        try:
+            datapack.generar(carpeta, lugares, mundo["nombre"] if mundo else "")
+        except OSError as ex:
+            messagebox.showerror("No se pudo escribir", f"No pude crear el datapack:\n{ex}", parent=self)
+            return
+        messagebox.showinfo(
+            "Listo",
+            f"Envié {len(lugares)} lugar{'es' if len(lugares) != 1 else ''} al mundo «{Path(carpeta).name}».\n\n"
+            "En Minecraft:\n"
+            "  1. Si el mundo está abierto, salí al menú y volvé a entrar.\n"
+            "  2. Escribí en el chat:  /trigger coordenadas\n"
+            "  3. Hacé clic en un lugar para ver sus coordenadas.\n\n"
+            "Cada vez que cambies tus lugares, tocá de nuevo «Enviar a Minecraft».\n"
+            "Para elegir otro mundo: clic derecho sobre el botón.",
+            parent=self)
 
     def orden_manual(self):
         self.orden_coords = ("orden", False)
